@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Machine Health Lab</title>
+<style>
+*{box-sizing:border-box}
+body{background:#eef3f5;color:#112e40;font:16px Segoe UI,Arial,sans-serif;margin:0}
+main{max-width:1110px;margin:auto;padding:34px 20px}
+header,.row,label,nav{display:flex;justify-content:space-between;align-items:center;gap:10px}
+small,nav{font:bold 12px monospace;letter-spacing:1.4px;text-transform:uppercase}
+nav{color:#08685f;border-bottom:1px solid #cbdadc;padding-bottom:16px}
+h1{font-size:clamp(28px,4vw,44px);letter-spacing:-1.6px;margin:22px 0}
+h2{font-size:19px;margin:0 0 16px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+section{background:white;border-radius:18px;padding:26px;box-shadow:0 4px 15px #18384408}
+.dark{background:#113345;color:white}
+strong{font-size:62px;letter-spacing:-3px}
+#state{background:#b7f4df;color:#123840;padding:7px 12px;border-radius:20px;font-weight:bold}
+input{width:100%;accent-color:#087f75;margin:9px 0 15px;cursor:pointer}
+.dark input{accent-color:#6ae0c3}
+button{background:#e2f5f0;color:#07554d;font-weight:bold;border:none;border-radius:8px;padding:9px 14px;cursor:pointer}
+p{color:#486373;font-size:14px;margin:12px 0 0}
+.dark p{color:#d1e5ec}
+.track{height:12px;background:#325569;border-radius:6px;margin:12px 0 26px;position:relative}
+#bar{background:#6ae0c3;height:100%;border-radius:6px}
+#marker{position:absolute;background:white;height:24px;top:-6px;width:2px}
+table{width:100%;border-collapse:collapse;text-align:right;font-size:14px}
+th,td{padding:12px 3px;border-bottom:1px solid #e2ebef}
+th:first-child,td:first-child{text-align:left}
+.chart{display:flex;height:106px;gap:8px;align-items:end;margin:12px 0 6px;border-bottom:1px solid #bcced7}
+.bin{flex:1;background:#d3e4eb;display:flex;align-items:end}
+.bin i{display:block;background:#087f75;width:100%}
+footer{margin-top:20px;font-size:14px;color:#496171}
+@media(max-width:760px){.grid{grid-template-columns:1fr}header{display:block}section{padding:18px}header button{margin-bottom:16px}nav{font-size:10px}}
+</style>
+<main>
+<nav><span>◈ Machine Health Lab</span><span>Synthetic fleet / Seed 42</span></nav>
+<header><h1>Failure risk explorer</h1><div>
+<button onclick="preset(false)">Typical load</button>
+<button onclick="preset(true)">High stress</button></div></header>
+<div class="grid">
+<section><h2>Sensor snapshot</h2><div id="controls"></div></section>
+<section class="dark"><small>Estimated risk · next 24 hours</small>
+<div class="row"><strong id="risk" aria-live="polite"></strong><span id="state"></span></div>
+<div class="track"><div id="bar"></div><div id="marker"></div></div>
+<label>Alert threshold <output id="level"></output>
+<input id="threshold" type="range" min="1" max="99" value="30" style="width:50%"></label>
+<p id="counts"></p><p>Moving the threshold changes alerts across the test fleet. The estimated risk stays the same.</p></section>
+<section><h2>Held-out performance</h2>
+<table><thead><tr><th>Model</th><th>Brier ↓</th><th>Precision</th><th>Recall</th></tr></thead>
+<tbody id="scores"></tbody></table>
+<p id="sample"></p><p>Lower Brier means smaller probability errors. A dash indicates an undefined metric.</p></section>
+<section><h2>Test machines by predicted risk</h2>
+<div class="chart" id="chart"></div><div class="row"><small>0%</small><small>50%</small><small>100%</small></div>
+<p>Each bar spans 10 percentage points. Teal shows observed failures within each group. Hover for counts.</p></section>
+</div><footer>Educational simulation only. The 24-hour horizon is assumed by the generator. No real equipment was evaluated.</footer>
+</main>
+<script>
+const data=__DATA__;
+const el=id=>document.getElementById(id);
+const {weights,centers,scales}=data.model;
+const inputs=data.sensors.map(([name,unit,min,max,value],i)=>{
+  const label=document.createElement('label');
+  label.htmlFor='s'+i;
+  label.innerHTML=name+'<b id="v'+i+'"></b>';
+  const slider=Object.assign(document.createElement('input'),{type:'range',min,max,value,id:label.htmlFor});
+  el('controls').append(label,slider);
+  return slider;
+});
+const pct=x=>Number.isFinite(x)?(100*x).toFixed(1)+'%':'—';
+function preset(high){
+  inputs.forEach((s,i)=>s.value=high?[94,10,92,3400][i]:data.sensors[i][4]);
+  update();
+}
+function update(){
+  let z=weights[0];
+  inputs.forEach((s,i)=>{
+    el('v'+i).textContent=s.value+' '+data.sensors[i][1];
+    z+=weights[i+1]*(s.value-centers[i])/scales[i];
+  });
+  const p=1/(1+Math.exp(-z)), t=el('threshold').value/100;
+  el('risk').textContent=el('bar').style.width=pct(p);
+  el('marker').style.left=el('level').textContent=el('threshold').value+'%';
+  el('state').textContent=p>=t?'Alert':'Below threshold';
+  el('state').style.background=p>=t?'#ffcc8a':'#b7f4df';
+  const total=data.pairs.filter(r=>r[1]).length;
+  el('sample').textContent=data.train+' train · '+data.pairs.length+' test · '+total+' observed test failures';
+  el('scores').innerHTML=['logistic','baseline'].map((key,i)=>{
+    const flagged=data.pairs.filter(([score])=>(i?data.model.rate:score)>=t);
+    const hits=flagged.filter(r=>r[1]).length;
+    if(!i) el('counts').textContent=hits+' detected · '+(flagged.length-hits)+' false alarms · '+(total-hits)+' missed';
+    return '<tr><td>'+['Logistic','Train rate'][i]+'</td><td>'+data[key].brier.toFixed(4)+'</td><td>'+pct(hits/flagged.length)+'</td><td>'+pct(hits/total)+'</td></tr>';
+  }).join('');
+}
+const bins=Array.from({length:10},()=>[]);
+data.pairs.forEach(([p,y])=>bins[Math.min(9,Math.floor(p*10))].push(y));
+const peak=Math.max(...bins.map(b=>b.length));
+bins.forEach((b,i)=>{
+  const failures=b.filter(Boolean).length;
+  const box=document.createElement('div');
+  box.className='bin';
+  box.title=i*10+'–'+(i+1)*10+'% · '+failures+' failures / '+b.length+' machines';
+  box.style.height=100*b.length/peak+'%';
+  box.innerHTML='<i style="height:'+100*failures/(b.length||1)+'%"></i>';
+  el('chart').append(box);
+});
+document.addEventListener('input',update);
+update();
+</script>
+</html>
